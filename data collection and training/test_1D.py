@@ -3,17 +3,21 @@ import numpy as np
 import tensorflow as tf
 from cvzone.HandTrackingModule import HandDetector
 import os
+from pathlib import Path
 
 # ==========================================
 # 1. SET PATHS AND LOAD MODEL
 # ==========================================
-# Use 'r' before the string to handle Windows backslashes properly
-model_dir = r"E:\Sign Project S\model"
-model_path = os.path.join(model_dir, "hand_sign_cnn1d_model.keras")
-classes_path = os.path.join(model_dir, "classes.txt")
+# Resolve assets from the repository instead of a machine-specific Windows path.
+project_root = Path(__file__).resolve().parents[1]
+model_dir = Path(os.environ.get("MODEL_DIR", str(project_root / "model")))
+if not model_dir.is_absolute():
+    model_dir = project_root / model_dir
+model_path = model_dir / "hand_sign_cnn1d_model.keras"
+classes_path = model_dir / "classes.txt"
 
 print("Loading model...")
-model = tf.keras.models.load_model(model_path)
+model = tf.keras.models.load_model(str(model_path))
 
 print("Loading classes...")
 with open(classes_path, "r") as f:

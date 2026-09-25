@@ -1,0 +1,10 @@
+.git
+.venv
+.idea
+__pycache__
+*.py[cod]
+.pytest_cache
+.env
+/hand_landmarker.task
+data collection and training/dataset.csv
+data collection and training/white.jpg
