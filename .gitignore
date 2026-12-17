@@ -6,3 +6,5 @@ __pycache__/
 .pytest_cache/
 .env
 /hand_landmarker.task
+server.log
+server_err.log

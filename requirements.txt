@@ -1,6 +1,16 @@
 fastapi==0.141.1
 uvicorn==0.53.0
 python-multipart==0.0.20
+# Async MongoDB driver (AsyncMongoClient + AsyncGridFSBucket, Motor's supported successor)
+pymongo==4.19.0
+# JWT access tokens
+PyJWT==2.15.1
+# Argon2id password hashing
+argon2-cffi==25.1.0
+# .env configuration loading
+python-dotenv==1.2.4
+# Test client support for the FastAPI/Starlette TestClient used by tests/
+httpx==0.28.1
 numpy==2.4.6
 opencv-contrib-python==5.0.0.93
 opencv-python==5.0.0.93

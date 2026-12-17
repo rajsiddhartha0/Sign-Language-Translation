@@ -36,7 +36,13 @@
         speakButton: $("speakButton"),
         actionStatus: $("actionStatus"),
         alphabetGrid: $("alphabetGrid"),
+        aslAlphabetButton: $("aslAlphabetButton"),
+        aslAlphabetDropdown: $("aslAlphabetDropdown"),
+        sessionTitleInput: $("sessionTitleInput"),
+        unifiedRecordSaveButton: $("unifiedRecordSaveButton"),
     };
+
+    const api = window.SignTranslateAPI || null;
 
     let mediaStream = null;
     let cameraRunning = false;
@@ -50,6 +56,17 @@
     let lastCommittedLetter = null;
     let nextArmed = false;
     let translation = "";
+    const RECORDER_MIME_CANDIDATES = [
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
+        "video/webm",
+        "video/mp4",
+    ];
+    let recorderMimeType = null;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let recordingActive = false;
+    let savingSession = false;
     const captureCanvas = document.createElement("canvas");
     const captureContext = captureCanvas.getContext("2d");
 
@@ -69,6 +86,14 @@
         dom.actionStatus.textContent = message;
     }
 
+    function setText(element, value) {
+        if (element) element.textContent = value;
+    }
+
+    function setClassName(element, value) {
+        if (element) element.className = value;
+    }
+
     function updateCameraControls() {
         dom.startCameraButton.disabled = cameraRunning && !cameraPaused;
         dom.startCameraButton.innerHTML = cameraPaused
@@ -76,6 +101,255 @@
             : '<span aria-hidden="true">▶</span> Start Camera';
         dom.pauseCameraButton.disabled = !cameraRunning || cameraPaused;
         dom.stopCameraButton.disabled = !cameraRunning;
+        updateUnifiedButtonState();
+    }
+
+    // ---- Session recording (MediaRecorder + /sessions/save) --------------
+
+    function setSessionStatus(message) {
+        setText(dom.sessionStatus, message);
+    }
+
+    // -----------------------------------------------------------------------
+    // Unified Record/Save button state management
+    // -----------------------------------------------------------------------
+    // Centralized function that computes the state of the single unified
+    // button that handles both starting recording and saving the session.
+    //
+    // State priority (highest first):
+    //   1. savingSession      -> disabled, "Saving..."
+    //   2. recordingActive    -> enabled,  "💾 Save Session"
+    //   3. recordedChunks>0   -> enabled,  "💾 Save Session"
+    //   4. cameraRunning      -> enabled,  "🔴 Record Session"
+    //   5. otherwise          -> disabled, "🔴 Record Session"
+    // -----------------------------------------------------------------------
+    function updateUnifiedButtonState() {
+        const btn = dom.unifiedRecordSaveButton;
+        if (!btn) return;
+
+        // 1. Upload in progress takes precedence over everything.
+        if (savingSession) {
+            btn.disabled = true;
+            btn.textContent = "Saving...";
+            btn.classList.add("is-disabled");
+            return;
+        }
+
+        // 2. Recorder is actively recording -> offer save.
+        if (recordingActive) {
+            btn.disabled = false;
+            btn.textContent = "💾 Save Session";
+            btn.classList.remove("is-disabled");
+            return;
+        }
+
+        // 3. A recording has been captured -> offer save.
+        if (recordedChunks.length > 0) {
+            btn.disabled = false;
+            btn.textContent = "💾 Save Session";
+            btn.classList.remove("is-disabled");
+            return;
+        }
+
+        // 4. Camera is running, no recording yet -> offer record.
+        if (cameraRunning) {
+            btn.disabled = false;
+            btn.textContent = "🔴 Record Session";
+            btn.classList.remove("is-disabled");
+            return;
+        }
+
+        // 5. Camera stopped, nothing to record or save -> disabled.
+        btn.disabled = true;
+        btn.textContent = "🔴 Record Session";
+        btn.classList.add("is-disabled");
+    }
+
+    function detectRecorderMimeType() {
+        if (
+            typeof window.MediaRecorder === "undefined" ||
+            typeof window.MediaRecorder.isTypeSupported !== "function"
+        ) {
+            return null;
+        }
+        return (
+            RECORDER_MIME_CANDIDATES.find((type) =>
+                window.MediaRecorder.isTypeSupported(type)
+            ) || null
+        );
+    }
+
+    function startRecording() {
+        if (savingSession || recordingActive) return;
+        if (!cameraRunning || !mediaStream) {
+            setSessionStatus("Start the camera before recording");
+            return;
+        }
+        if (!recorderMimeType) {
+            setSessionStatus("Recording is not supported in this browser");
+            return;
+        }
+
+        recordedChunks = [];
+        try {
+            mediaRecorder = new window.MediaRecorder(mediaStream, {
+                mimeType: recorderMimeType,
+            });
+        } catch (error) {
+            mediaRecorder = null;
+            setSessionStatus("Recording could not start in this browser");
+            return;
+        }
+
+        mediaRecorder.addEventListener("dataavailable", (event) => {
+            if (event.data && event.data.size > 0) {
+                recordedChunks.push(event.data);
+            }
+        });
+        mediaRecorder.addEventListener("error", () => {
+            recordingActive = false;
+            updateUnifiedButtonState();
+            setSessionStatus("Recording failed — check browser permissions");
+        });
+        mediaRecorder.addEventListener("stop", () => {
+            recordingActive = false;
+            updateUnifiedButtonState();
+            if (!savingSession) {
+                setSessionStatus(
+                    recordedChunks.length > 0
+                        ? "Recording captured — press Save Session to upload"
+                        : "Recording captured no data — please record again"
+                );
+            }
+        });
+
+        // A timeslice keeps memory bounded during long sessions.
+        mediaRecorder.start(1000);
+        recordingActive = true;
+        updateUnifiedButtonState();
+        setSessionStatus("Recording — sign your translation, then press Save Session");
+    }
+
+    function stopRecorderOnly() {
+        if (!mediaRecorder || mediaRecorder.state !== "recording") return;
+        try {
+            mediaRecorder.stop();
+        } catch (error) {
+            setSessionStatus("Recording could not be stopped cleanly");
+        }
+        updateUnifiedButtonState();
+    }
+
+    function redirectToLoginSoon(message) {
+        setSessionStatus(message);
+        window.setTimeout(() => {
+            window.location.replace("/login.html");
+        }, 400);
+    }
+
+    /**
+     * Page-load auth guard for the webcam interface.
+     *
+     * Validates any stored token against /auth/me before the camera is used.
+     * A missing, expired, or invalid token clears the session in api.js and
+     * dispatches "signtranslate:unauthorized", whose listener registered at
+     * startup redirects this page to the login page. Backend connectivity
+     * failures (status 0) keep the user here — the existing disconnected
+     * banner already explains how to recover — so a token is never treated
+     * as valid merely because it exists in localStorage.
+     */
+    function enforceAuthGuard() {
+        if (!api) return;
+        api.requireAuth().catch(() => {
+            // 401 clears the session and dispatches the unauthorized event
+            // that redirects to login; connectivity failures leave the page
+            // usable behind the existing disconnected banner.
+        });
+    }
+
+    async function finishAndSaveSession() {
+        if (savingSession) return;
+        if (!recordingActive && recordedChunks.length === 0) {
+            setSessionStatus("Nothing to save — start a recording first");
+            return;
+        }
+
+        const finalizedTranslation = translation.trim();
+        if (!finalizedTranslation) {
+            setSessionStatus("Commit at least one sign before saving the session");
+            return;
+        }
+        if (!api || !api.getToken()) {
+            redirectToLoginSoon("Sign in to save your sessions — redirecting…");
+            return;
+        }
+
+        savingSession = true;
+        updateUnifiedButtonState();
+        setSessionStatus("Finalizing recording…");
+
+        try {
+            if (mediaRecorder && mediaRecorder.state === "recording") {
+                await new Promise((resolve) => {
+                    const onStop = () => {
+                        mediaRecorder.removeEventListener("stop", onStop);
+                        resolve();
+                    };
+                    mediaRecorder.addEventListener("stop", onStop);
+                    try {
+                        mediaRecorder.stop();
+                    } catch (error) {
+                        resolve();
+                    }
+                });
+            }
+
+            const mimeType = (recorderMimeType || "video/webm").split(";")[0];
+            const blob = new Blob(recordedChunks, {type: mimeType});
+            if (!blob.size) {
+                recordedChunks = [];
+                mediaRecorder = null;
+                setSessionStatus("The recording was empty — please record again");
+                return;
+            }
+
+            const extension = mimeType === "video/mp4" ? "mp4" : "webm";
+            const title = dom.sessionTitleInput
+                ? dom.sessionTitleInput.value.trim()
+                : "";
+            setSessionStatus("Uploading session…");
+
+            await api.saveSession({
+                translationText: finalizedTranslation,
+                title: title,
+                videoBlob: blob,
+                fileName: `session.${extension}`,
+            });
+
+            // Success: drop the chunks so a repeated stop/save cannot upload
+            // the same session twice.
+            recordedChunks = [];
+            mediaRecorder = null;
+            if (dom.sessionTitleInput) dom.sessionTitleInput.value = "";
+            setSessionStatus("Session saved — view it in your Dashboard");
+        } catch (error) {
+            if (error && error.status === 401) {
+                // api.js cleared the token and fired the unauthorized event,
+                // which redirects to the login page.
+                setSessionStatus("Sign in required — redirecting to login…");
+                return;
+            }
+            let message = (error && error.message) || "Upload failed — session not saved";
+            if (error && error.status === 0) {
+                message = "Cannot reach the server — session not saved";
+            } else if (error && error.status === 413) {
+                message = "Recording exceeds the upload limit — session not saved";
+            }
+            setSessionStatus(message);
+        } finally {
+            savingSession = false;
+            updateUnifiedButtonState();
+        }
     }
 
     function updateTranslationView() {
@@ -91,6 +365,7 @@
     }
 
     function updateAlphabet(activeLetter) {
+        if (!dom.alphabetGrid) return;
         dom.alphabetGrid.querySelectorAll(".alphabet-key").forEach((key) => {
             key.classList.toggle("is-active", key.dataset.letter === activeLetter);
         });
@@ -104,47 +379,53 @@
         const isSpecial = label === "next" || label === "space";
         const isLowConfidence = hasHand && confidence < MIN_COMMIT_CONFIDENCE;
 
-        dom.detectedSign.textContent = label ? label.toUpperCase() : "—";
-        dom.detectedSign.classList.remove("is-changing", "is-special", "is-low");
-        void dom.detectedSign.offsetWidth;
-        if (label) {
-            dom.detectedSign.classList.add("is-changing");
-            if (isSpecial) dom.detectedSign.classList.add("is-special");
-            if (isLowConfidence) dom.detectedSign.classList.add("is-low");
+        setText(dom.detectedSign, label ? label.toUpperCase() : "—");
+        if (dom.detectedSign) {
+            dom.detectedSign.classList.remove("is-changing", "is-special", "is-low");
+            void dom.detectedSign.offsetWidth;
+            if (label) {
+                dom.detectedSign.classList.add("is-changing");
+                if (isSpecial) dom.detectedSign.classList.add("is-special");
+                if (isLowConfidence) dom.detectedSign.classList.add("is-low");
+            }
         }
 
-        dom.confidenceValue.textContent = hasHand ? `${percentage}%` : "—";
-        dom.confidenceBar.style.width = hasHand ? `${percentage}%` : "0%";
-        dom.confidenceBar.classList.toggle("is-low", isLowConfidence);
-        dom.confidenceTrack.setAttribute("aria-valuenow", String(hasHand ? percentage : 0));
+        setText(dom.confidenceValue, hasHand ? `${percentage}%` : "—");
+        if (dom.confidenceBar) {
+            dom.confidenceBar.style.width = hasHand ? `${percentage}%` : "0%";
+            dom.confidenceBar.classList.toggle("is-low", isLowConfidence);
+        }
+        if (dom.confidenceTrack) {
+            dom.confidenceTrack.setAttribute("aria-valuenow", String(hasHand ? percentage : 0));
+        }
 
         if (!hasHand) {
-            dom.signState.textContent = cameraPaused ? "Paused" : "Waiting";
-            dom.signState.className = "state-label";
-            dom.predictionHint.textContent = cameraPaused
+            setText(dom.signState, cameraPaused ? "Paused" : "Waiting");
+            setClassName(dom.signState, "state-label");
+            setText(dom.predictionHint, cameraPaused
                 ? "Resume the camera to continue"
-                : "Show your hand to the camera";
-            dom.confidenceState.textContent = cameraPaused
+                : "Show your hand to the camera");
+            setText(dom.confidenceState, cameraPaused
                 ? "Prediction loop is paused"
-                : "Waiting for a hand";
+                : "Waiting for a hand");
             updateAlphabet(null);
         } else if (isLowConfidence) {
-            dom.signState.textContent = "Low confidence";
-            dom.signState.className = "state-label is-warn";
-            dom.predictionHint.textContent = "Hold the sign steadier to commit it";
-            dom.confidenceState.textContent = "Prediction is visible, but not ready to commit";
+            setText(dom.signState, "Low confidence");
+            setClassName(dom.signState, "state-label is-warn");
+            setText(dom.predictionHint, "Hold the sign steadier to commit it");
+            setText(dom.confidenceState, "Prediction is visible, but not ready to commit");
             updateAlphabet(isSpecial ? null : label);
         } else {
-            dom.signState.textContent = isSpecial ? "Control signal" : "Stable candidate";
-            dom.signState.className = "state-label is-good";
-            dom.predictionHint.textContent = isSpecial
+            setText(dom.signState, isSpecial ? "Control signal" : "Stable candidate");
+            setClassName(dom.signState, "state-label is-good");
+            setText(dom.predictionHint, isSpecial
                 ? label === "space"
                     ? "Stable space signal detected"
                     : "Stable next signal detected"
-                : "Hold steady for a moment";
-            dom.confidenceState.textContent = isSpecial
+                : "Hold steady for a moment");
+            setText(dom.confidenceState, isSpecial
                 ? "Control signal ready"
-                : "Confidence is high enough to stabilize";
+                : "Confidence is high enough to stabilize");
             updateAlphabet(isSpecial ? null : label);
         }
     }
@@ -232,11 +513,17 @@
         registerStableCandidate(result);
     }
 
-    function schedulePrediction(delay = PREDICTION_DELAY_MS) {
+    function clearPredictionTimer() {
         window.clearTimeout(predictionTimer);
+        predictionTimer = null;
+    }
+
+    function schedulePrediction(delay = PREDICTION_DELAY_MS) {
+        clearPredictionTimer();
         if (!cameraRunning || cameraPaused) return;
 
         predictionTimer = window.setTimeout(() => {
+            predictionTimer = null;
             if (!cameraRunning || cameraPaused) return;
             if (predictionInFlight) {
                 schedulePrediction(PREDICTION_DELAY_MS);
@@ -378,7 +665,7 @@
     function pauseCamera() {
         if (!cameraRunning) return;
         cameraPaused = true;
-        window.clearTimeout(predictionTimer);
+        clearPredictionTimer();
         resetCandidate();
         updateCameraControls();
         updatePredictionDisplay({prediction: null, confidence: 0, landmarks_detected: false});
@@ -389,8 +676,17 @@
         cameraRequestId += 1;
         cameraRunning = false;
         cameraPaused = false;
-        window.clearTimeout(predictionTimer);
+        clearPredictionTimer();
         resetCandidate();
+        if (recordingActive && mediaRecorder && mediaRecorder.state !== "inactive") {
+            // Keep the recorded chunks so the clip can still be saved after
+            // the camera stops; nothing is uploaded automatically.
+            try {
+                mediaRecorder.stop();
+            } catch (error) {
+                setSessionStatus("Recording stopped unexpectedly");
+            }
+        }
         releaseCamera();
         updateCameraControls();
         updatePredictionDisplay({prediction: null, confidence: 0, landmarks_detected: false});
@@ -492,11 +788,71 @@
     dom.backspaceButton.addEventListener("click", backspaceTranslation);
     dom.copyButton.addEventListener("click", copyTranslation);
     dom.speakButton.addEventListener("click", speakTranslation);
+    dom.unifiedRecordSaveButton.addEventListener("click", () => {
+        if (savingSession) return;
+        if (recordingActive) {
+            finishAndSaveSession();
+        } else if (recordedChunks.length > 0) {
+            finishAndSaveSession();
+        } else {
+            startRecording();
+        }
+    });
+
+    // ASL Alphabet dropdown toggle
+    function toggleAslDropdown() {
+        const expanded = dom.aslAlphabetButton.getAttribute("aria-expanded") === "true";
+        dom.aslAlphabetButton.setAttribute("aria-expanded", String(!expanded));
+        dom.aslAlphabetDropdown.hidden = expanded;
+    }
+
+    function closeAslDropdown() {
+        dom.aslAlphabetButton.setAttribute("aria-expanded", "false");
+        dom.aslAlphabetDropdown.hidden = true;
+    }
+
+    dom.aslAlphabetButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleAslDropdown();
+    });
+
+    // Close on outside click
+    window.addEventListener("click", (event) => {
+        if (!dom.aslAlphabetDropdown.hidden &&
+            !dom.aslAlphabetDropdown.contains(event.target) &&
+            !dom.aslAlphabetButton.contains(event.target)) {
+            closeAslDropdown();
+        }
+    });
+
+    // Close on Escape
+    window.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !dom.aslAlphabetDropdown.hidden) {
+            closeAslDropdown();
+        }
+    });
+
+    // Any authenticated request rejected with 401 (expired/invalid token)
+    // clears the stored session in api.js and notifies this page.
+    window.addEventListener("signtranslate:unauthorized", () => {
+        redirectToLoginSoon("Sign in required — redirecting to login…");
+    });
 
     window.addEventListener("pagehide", stopCamera);
 
+    // Opened directly (for example by typing the URL), the webcam page must
+    // send anonymous visitors to the login page; an authenticated session
+    // continues into the live translation interface.
+    enforceAuthGuard();
+
     buildAlphabet();
     updateTranslationView();
+    recorderMimeType = detectRecorderMimeType();
+    if (!recorderMimeType) {
+        setSessionStatus(
+            "Recording is not supported in this browser — translation still works"
+        );
+    }
     updateCameraControls();
     setConnection("connecting");
     fetchHealth();

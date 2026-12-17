@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <meta name="description" content="SignTranslate dashboard — start live ASL translation sessions and review your saved history."/>
+    <title>SignTranslate · Dashboard</title>
+    <link rel="stylesheet" href="./styles.css"/>
+    <link rel="stylesheet" href="./dashboard.css"/>
+    <script src="./api.js" defer></script>
+    <script src="./auth.js" defer></script>
+    <script src="./dashboard.js" defer></script>
+</head>
+<body>
+    <div id="signtranslate-auth-loading" role="status" aria-label="Validating session…"
+         style="position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;gap:12px;background:#ffffff;color:#111827;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px;">
+        <span>Validating your session…</span>
+    </div>
+    <div class="app-shell dashboard-shell">
+    <header class="topbar">
+        <a class="brand" href="/dashboard.html" aria-label="SignTranslate home">
+            <span class="brand-mark" aria-hidden="true">🤟</span>
+            <span class="brand-copy">
+                <strong>SignTranslate</strong>
+                <span>Real-time Sign Language Translator</span>
+            </span>
+        </a>
+
+        <div class="topbar-actions">
+            <div
+                    id="connectionStatus"
+                    class="connection-status is-connecting"
+                    role="status"
+                    aria-live="polite"
+            >
+                <span class="connection-dot" aria-hidden="true"></span>
+                <span id="connectionLabel">Connecting...</span>
+            </div>
+            <button id="retryConnection" class="button button-small button-ghost" type="button" hidden>
+                Retry
+            </button>
+            <div class="user-chip">
+                <span id="userAvatar" class="user-avatar" aria-hidden="true">?</span>
+                <span id="topbarUsername" class="user-name">…</span>
+            </div>
+            <button id="logoutButton" class="button button-small button-ghost" type="button">
+                <span aria-hidden="true">⎋</span> Log out
+            </button>
+        </div>
+    </header>
+
+    <main class="dashboard-main">
+        <div id="authError" class="auth-error-banner" role="alert" hidden>
+            <span id="authErrorMessage">Cannot reach the SignTranslate server.</span>
+            <button id="authRetryButton" class="button button-small button-secondary" type="button">
+                Retry
+            </button>
+        </div>
+
+        <div class="dashboard-grid">
+            <article class="card intro-card">
+                <div class="intro-copy">
+                    <h2 id="welcomeHeading">Welcome to SignTranslate!</h2>
+                    <p class="intro-subtitle">
+                        Translate American Sign Language (ASL) fingerspelling into speech in real time
+                        using your camera. Your sessions are recorded and saved for later review.
+                    </p>
+                </div>
+
+                <ul class="feature-list">
+                    <li class="feature-row">
+                        <span class="feature-icon" aria-hidden="true">✋</span>
+                        <span>Capture real-time gesture data</span>
+                    </li>
+                    <li class="feature-row">
+                        <span class="feature-icon" aria-hidden="true">🔊</span>
+                        <span>Hear synthesized translations</span>
+                    </li>
+                    <li class="feature-row">
+                        <span class="feature-icon" aria-hidden="true">📁</span>
+                        <span>Save and browse session video archives</span>
+                    </li>
+                </ul>
+
+                <a class="button button-primary start-chat-button" href="/live.html">
+                    <span class="start-chat-icon" aria-hidden="true">🚀</span>
+                    <span class="start-chat-copy">
+                        <strong>Start New Live Chat</strong>
+                        <span>Launch your live camera translation</span>
+                    </span>
+                </a>
+            </article>
+
+            <article class="card history-card" aria-labelledby="historyTitle">
+                <header class="history-heading">
+                    <h2 id="historyTitle">Previous Chats &amp; History</h2>
+                </header>
+
+                <div id="historyLoading" class="history-state" role="status">
+                    <span class="spinner" aria-hidden="true"></span>
+                    <span>Loading your session history…</span>
+                </div>
+
+                <div id="historyEmpty" class="history-state" hidden>
+                    <p class="history-state-title">No sessions yet</p>
+                    <p>Start a live chat and save a recording — your sessions will appear here.</p>
+                    <a class="button button-secondary button-small" href="/live.html">Start your first session</a>
+                </div>
+
+                <div id="historyError" class="history-state history-error" role="alert" hidden>
+                    <p id="historyErrorMessage" class="history-state-title">Could not load your history.</p>
+                    <button id="historyRetryButton" class="button button-secondary button-small" type="button">
+                        Retry
+                    </button>
+                </div>
+
+                <ol id="historyList" class="history-timeline" hidden></ol>
+                <button id="loadMoreButton" class="button button-ghost history-more" type="button" hidden>
+                    Load more
+                </button>
+            </article>
+        </div>
+    </main>
+</div>
+
+<div id="replayOverlay" class="replay-overlay" hidden>
+    <section class="replay-card" role="dialog" aria-modal="true" aria-labelledby="replayTitle">
+        <header class="replay-header">
+            <h3 id="replayTitle">Replay Session Video</h3>
+            <button id="replayCloseButton" class="replay-close" type="button" aria-label="Close video player">
+                ✕
+            </button>
+        </header>
+        <div class="replay-body">
+            <div id="replayLoading" class="history-state">
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Loading video…</span>
+            </div>
+            <div class="media-player-container">
+                <video id="replayVideo" controls playsinline preload="metadata" hidden>
+                    <track id="replayTrack" kind="subtitles" srclang="en" label="English" default>
+                </video>
+                <div id="replaySubtitleOverlay" class="video-subtitle-overlay"></div>
+            </div>
+            <div class="translated-text-box">
+                <span class="box-label">Translated Text</span>
+                <p id="replayFullText"></p>
+            </div>
+            <p id="replayError" class="replay-error" role="alert" hidden></p>
+        </div>
+    </section>
+</div>
+</body>
+</html>

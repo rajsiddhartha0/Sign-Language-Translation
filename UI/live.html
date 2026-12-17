@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <meta
+            name="description"
+            content="SignTranslate — real-time ASL alphabet translation with your browser camera."
+    />
+    <title>SignTranslate · Real-time Sign Language Translator</title>
+    <link rel="stylesheet" href="./styles.css"/>
+    <script src="./api.js" defer></script>
+    <script src="./auth.js" defer></script>
+    <script src="./app.js" defer></script>
+</head>
+<body>
+    <div id="signtranslate-auth-loading" role="status" aria-label="Validating session…"
+         style="position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;gap:12px;background:#ffffff;color:#111827;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px;">
+        <span>Validating your session…</span>
+    </div>
+    <div class="app-shell">
+        <header class="topbar">
+            <span class="brand-mark" aria-hidden="true">🤟</span>
+            <span class="brand-copy">
+                <strong>Session Dashboard</strong>
+                <span>Real-time Sign Language Translator</span>
+            </span>
+
+        <div class="topbar-session-input-wrapper">
+    <input
+            id="sessionTitleInput"
+            class="session-title-input"
+            type="text"
+            maxlength="120"
+            autocomplete="off"
+            placeholder="Enter session title..."
+            aria-label="Session title"
+    />
+</div>
+
+        <div class="connection-area">
+            <button id="aslAlphabetButton" class="button button-small button-ghost" type="button" aria-label="ASL Alphabet reference image" aria-expanded="false">
+                <span aria-hidden="true">🤟</span> ASL Alphabet
+            </button>
+            <div
+                    id="connectionStatus"
+                    class="connection-status is-connecting"
+                    role="status"
+                    aria-live="polite"
+            >
+                <span class="connection-dot" aria-hidden="true"></span>
+                <span id="connectionLabel">Connecting...</span>
+            </div>
+            <button id="retryConnection" class="button button-small button-ghost" type="button" hidden>
+                Retry
+            </button>
+            <a class="button button-small button-ghost" href="/dashboard.html">Dashboard</a>
+        </div>
+
+        <div id="aslAlphabetDropdown" class="asl-dropdown" hidden role="menu" aria-labelledby="aslAlphabetButton" aria-label="ASL Alphabet reference">
+            <div class="asl-dropdown-panel">
+                <img src="/assets/sign_img.jpeg" alt="ASL alphabet reference chart showing hand signs for letters A through Z" class="asl-alphabet-image" loading="lazy" />
+            </div>
+        </div>
+    </header>
+
+    <div id="backendAlert" class="backend-alert" role="alert" hidden>
+        <span>Backend disconnected. Start the FastAPI server to translate.</span>
+        <button id="retryAlert" class="button button-small button-secondary" type="button">
+            Retry
+        </button>
+    </div>
+
+    <main class="dashboard">
+        <article class="card camera-card">
+            <div class="card-heading">
+                <div>
+                    <h2>Webcam</h2>
+                </div>
+                <span class="live-badge"><span aria-hidden="true"></span>Browser camera</span>
+            </div>
+
+            <div class="camera-stage">
+                <video id="webcam" autoplay playsinline muted></video>
+                <div class="camera-controls" aria-label="Camera controls">
+                    <button id="startCameraButton" class="button button-primary" type="button">
+                        <span aria-hidden="true">▶</span> Start Camera
+                    </button>
+                    <button id="pauseCameraButton" class="button button-secondary" type="button" disabled>
+                        <span aria-hidden="true">Ⅱ</span> Pause
+                    </button>
+                    <button id="stopCameraButton" class="button button-ghost" type="button" disabled>
+                        <span aria-hidden="true">■</span> Stop Camera
+                    </button>
+                    <button id="unifiedRecordSaveButton" class="button button-ghost" type="button" disabled>🔴 Record Session</button>
+                </div>
+            </div>
+        </article>
+
+
+
+        <div class="dashboard-output">
+            <article id="predictionCard" class="card prediction-card" aria-labelledby="predictionTitle">
+                <div class="card-heading">
+                    <div>
+                        <p class="section-kicker">MODEL OUTPUT</p>
+                        <h2 id="predictionTitle">Detected sign</h2>
+                    </div>
+                    <span id="signState" class="state-label">Waiting</span>
+                </div>
+
+                <div class="prediction-focus">
+                    <span class="prediction-caption">CURRENT PREDICTION</span>
+                    <div id="detectedSign" class="detected-sign" aria-live="polite">—</div>
+                    <p id="predictionHint" class="prediction-hint">Start your camera to begin</p>
+                </div>
+
+                <div class="confidence-block">
+                    <div class="confidence-heading">
+                        <span>CONFIDENCE</span>
+                        <strong id="confidenceValue">—</strong>
+                    </div>
+                    <div
+                            id="confidenceTrack"
+                            class="confidence-track"
+                            role="progressbar"
+                            aria-label="Prediction confidence"
+                            aria-valuemin="0"
+                            aria-valuemax="100"
+                            aria-valuenow="0"
+                    >
+                        <span id="confidenceBar" class="confidence-bar"></span>
+                    </div>
+                    <p id="confidenceState" class="confidence-state">Waiting for a hand</p>
+                </div>
+            </article>
+
+            <article class="card alphabet-card" aria-labelledby="alphabetTitle">
+                <div class="card-heading compact-heading">
+                    <div>
+
+                        <h2 id="alphabetTitle">Alphabet</h2>
+                    </div>
+                    <span class="alphabet-status">Live highlight</span>
+                </div>
+                <div id="alphabetGrid" class="alphabet-grid" aria-label="ASL alphabet"></div>
+                <div class="special-signals">
+                    <span class="special-label">CONTROL SIGNALS</span>
+                    <span class="special-chip"><b>SPACE</b> adds a space</span>
+                    <span class="special-chip"><b>NEXT</b> advances a sign</span>
+                </div>
+            </article>
+
+            <section class="card translation-card" aria-labelledby="translationTitle">
+                <div class="translation-heading">
+                    <div>
+                        <h2 id="translationTitle">Current translation</h2>
+                    </div>
+                    <div class="translation-actions" aria-label="Translation actions">
+                        <button id="clearButton" class="button button-small button-ghost" type="button">Clear</button>
+                        <button id="backspaceButton" class="button button-small button-ghost" type="button">⌫ Backspace
+                        </button>
+                        <button id="copyButton" class="button button-small button-secondary" type="button">Copy</button>
+                        <button id="speakButton" class="button button-small button-secondary" type="button">🔊 Speak</button>
+                    </div>
+                </div>
+                <div id="translationText" class="translation-text is-empty" aria-live="polite">
+                    Your translation will appear here
+                </div>
+                <div class="translation-footer">
+                    <span id="actionStatus">Ready when you are</span>
+                    <span class="translation-hint">Hold a sign steady to commit it</span>
+                </div>
+            </section>
+        </div>
+    </main>
+
+</div>
+</body>
+</html>
