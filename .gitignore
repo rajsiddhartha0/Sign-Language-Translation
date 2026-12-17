@@ -1,3 +1,10 @@
 .venv
 .idea
 data collection and training/dataset.csv
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+/hand_landmarker.task
+server.log
+server_err.log

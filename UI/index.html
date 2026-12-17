@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <meta name="description" content="SignTranslate — real-time ASL fingerspelling translation."/>
+    <title>SignTranslate</title>
+    <script>
+        // Entry router. Signed-in visitors continue to the dashboard;
+        // everyone else is sent to the login page.
+        // Token presence is only a navigation hint: the dashboard and the
+        // live studio validate the token against /auth/me before granting access.
+        (function () {
+            "use strict";
+            const token = window.localStorage.getItem("jwt_token");
+            if (token) {
+                window.location.replace("/dashboard.html");
+            } else {
+                window.location.replace("/login.html");
+            }
+        })();
+    </script>
+</head>
+<body>
+</body>
+</html>
